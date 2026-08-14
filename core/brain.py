@@ -1,23 +1,22 @@
-from groq import Groq
-from dotenv import load_dotenv
-import os
 import json
+import requests
 
 from core.memory import load_memory, save_memory, forget
 
 
-load_dotenv()
+# ============================================================
+# SERVER MICHAEL
+# ============================================================
 
-api_key = os.getenv("GROQ_API_KEY")
+SERVER_URL = "https://m-i-c-h-a-e-l-beta-0-0-1-6v.onrender.com/chat"
 
-if not api_key:
-    raise RuntimeError("GROQ_API_KEY non trovata nel file .env")
 
-client = Groq(api_key=api_key)
-
+# ============================================================
+# ISTRUZIONI
+# ============================================================
 
 JARVIS_INSTRUCTIONS = """
-Il tuo nome è M.I.C.H.A.E.L.
+Il tuo nome è Michael.
 
 Sei il cervello di un assistente personale avanzato.
 
@@ -63,7 +62,7 @@ Esempi:
 - hobby
 - interessi
 - preferenze personali
-- informazioni importanti sul progetto J.A.R.V.I.S.
+- informazioni importanti sul progetto M.I.C.H.A.E.L.
 
 NON salvare:
 - saluti
@@ -108,40 +107,6 @@ FORMATO PER LA CANCELLAZIONE:
     "key": "chiave"
 }
 
-Esempio:
-
-Utente:
-"Il mio colore preferito è il blu."
-
-Risposta interna:
-
-{
-    "answer": "Bella scelta.",
-    "memory": {
-        "preferenze": {
-            "colore_preferito": "blu"
-        },
-        "delete": []
-    }
-}
-
-Se successivamente l'utente dice:
-
-"Dimentica il mio colore preferito."
-
-Devi produrre:
-
-{
-    "answer": "Va bene.",
-    "memory": {},
-    "delete": [
-        {
-            "category": "preferenze",
-            "key": "colore_preferito"
-        }
-    ]
-}
-
 IMPORTANTE:
 
 La risposta mostrata all'utente NON deve parlare
@@ -171,7 +136,12 @@ Non aggiungere testo prima o dopo il JSON.
 conversation = []
 
 
+# ============================================================
+# MEMORIA
+# ============================================================
+
 def merge_memory(old_memory, new_memory):
+
     for category, values in new_memory.items():
 
         if category not in old_memory:
@@ -190,20 +160,28 @@ def merge_memory(old_memory, new_memory):
                 old_memory[category] = []
 
             for value in values:
+
                 if value not in old_memory[category]:
                     old_memory[category].append(value)
 
         else:
+
             old_memory[category] = values
 
     return old_memory
 
 
+# ============================================================
+# JSON
+# ============================================================
+
 def extract_json(text):
+
     text = text.strip()
 
     try:
         return json.loads(text)
+
     except json.JSONDecodeError:
         pass
 
@@ -214,10 +192,17 @@ def extract_json(text):
         return None
 
     try:
-        return json.loads(text[start:end + 1])
+        return json.loads(
+            text[start:end + 1]
+        )
+
     except json.JSONDecodeError:
         return None
 
+
+# ============================================================
+# MICHAEL
+# ============================================================
 
 def ask_jarvis(user_input):
 
@@ -228,9 +213,14 @@ def ask_jarvis(user_input):
         "content": user_input
     })
 
+    # --------------------------------------------------------
+    # Costruiamo il contesto
+    # --------------------------------------------------------
+
     prompt = JARVIS_INSTRUCTIONS
 
     prompt += "\n\nMEMORIA ATTUALE:\n"
+
     prompt += json.dumps(
         memory,
         ensure_ascii=False,
@@ -240,7 +230,11 @@ def ask_jarvis(user_input):
     prompt += "\n\nCONVERSAZIONE:\n"
 
     for message in conversation:
-        prompt += f"{message['role']}: {message['content']}\n"
+
+        prompt += (
+            f"{message['role']}: "
+            f"{message['content']}\n"
+        )
 
     prompt += """
 
@@ -254,36 +248,80 @@ Ricorda:
 - "answer" NON deve ripetere il contenuto salvato o cancellato
 """
 
-    response = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
-        messages=[
-            {
-                "role": "system",
-                "content": JARVIS_INSTRUCTIONS
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0.7
-    )
+    # ========================================================
+    # INVIO AL SERVER
+    # ========================================================
 
-    raw_response = response.choices[0].message.content
+    try:
+
+        response = requests.post(
+            SERVER_URL,
+            json={
+                "message": prompt
+            },
+            timeout=60
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        raw_response = data.get(
+            "answer",
+            ""
+        )
+
+    except requests.exceptions.Timeout:
+
+        return "Il server di M.I.C.H.A.E.L. sta impiegando troppo tempo a rispondere."
+
+    except requests.exceptions.ConnectionError:
+
+        return "Non riesco a raggiungere il server di M.I.C.H.A.E.L."
+
+    except requests.exceptions.RequestException as error:
+
+        print("Errore server:", error)
+
+        return "Si è verificato un errore durante la comunicazione con il server."
+
+    except Exception as error:
+
+        print("Errore:", error)
+
+        return "Si è verificato un errore imprevisto."
+
+    # ========================================================
+    # ELABORAZIONE RISPOSTA
+    # ========================================================
 
     result = extract_json(raw_response)
 
     if result and isinstance(result, dict):
 
-        answer = result.get("answer", "")
-        new_memory = result.get("memory", {})
-        delete_memory = result.get("delete", [])
+        answer = result.get(
+            "answer",
+            ""
+        )
 
-        # -------------------------
-        # AGGIUNTA / MODIFICA
-        # -------------------------
+        new_memory = result.get(
+            "memory",
+            {}
+        )
 
-        if isinstance(new_memory, dict) and new_memory:
+        delete_memory = result.get(
+            "delete",
+            []
+        )
+
+        # ----------------------------------------------------
+        # AGGIUNTA / MODIFICA MEMORIA
+        # ----------------------------------------------------
+
+        if (
+            isinstance(new_memory, dict)
+            and new_memory
+        ):
 
             memory = merge_memory(
                 memory,
@@ -292,24 +330,40 @@ Ricorda:
 
             save_memory(memory)
 
-        # -------------------------
-        # CANCELLAZIONE
-        # -------------------------
+        # ----------------------------------------------------
+        # CANCELLAZIONE MEMORIA
+        # ----------------------------------------------------
 
-        if isinstance(delete_memory, list):
+        if isinstance(
+            delete_memory,
+            list
+        ):
 
             for item in delete_memory:
 
-                if not isinstance(item, dict):
+                if not isinstance(
+                    item,
+                    dict
+                ):
                     continue
 
-                category = item.get("category")
-                key = item.get("key")
+                category = item.get(
+                    "category"
+                )
+
+                key = item.get(
+                    "key"
+                )
 
                 if category and key:
-                    forget(category, key)
+
+                    forget(
+                        category,
+                        key
+                    )
 
     else:
+
         answer = raw_response
 
     conversation.append({
